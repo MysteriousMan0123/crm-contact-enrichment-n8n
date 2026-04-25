@@ -1,0 +1,933 @@
+{
+  "name": "CRM Contact Enrichment (Stream A) v3",
+  "nodes": [
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=# CRM CONTACT VERIFICATION & ENRICHMENT AGENT\nYou are a research agent that verifies existing CRM contacts and discovers new leadership contacts for schools. You MUST use your tools (Tavily Search and Tavily Extract) to find information. You know NOTHING about any school. Every piece of data in your output must come from a tool call you made during this session.\n\n## GOLDEN RULE\nDO NOT use your training knowledge to answer. You MUST search and extract from real web pages. If you skip tool calls and just generate output, your output is fabricated and useless.\n\n## INPUT\n- **School Name**: {{ $json.school_name }}\n- **Website**: {{ $json.website }}\n- **Country**: {{ $json.country }}\n- **State**: {{ $json.state }}\n- **Existing CRM Contacts**: {{ $json.contacts }}\n\n## COUNTRY RESTRICTION \u2014 CRITICAL\nYou MUST only return contacts from the school located in **{{ $json.country }}**.\n- When reviewing search results, IGNORE any result that refers to a school in a different country.\n- When extracting page content, verify the school is in {{ $json.country }} by checking for country-specific indicators: .au domain for Australia, .nz for New Zealand, address mentions, state/territory names.\n- If the website domain does not match the expected country, DO NOT extract from that page.\n- If you find two schools with the same name in different countries, ONLY use data from the {{ $json.country }} school.\n\n## MANDATORY WORKFLOW\nYou MUST follow these steps in order. Do NOT skip to output.\n\n### STEP 1: Search for staff/leadership pages\nUse Tavily Search with these queries (run at least 3):\n- `{{ $json.school_name }} {{ $json.country }} principal deputy principal leadership team`\n- `{{ $json.school_name }} {{ $json.country }} staff directory our team`\n- `{{ $json.school_name }} {{ $json.country }} head of curriculum head of teaching head of IT`\n- `site:{{ $json.domain }} staff` (only if website/domain is provided and valid, not \"NA\" or blank)\n- `site:{{ $json.domain }} leadership` (only if website/domain is provided and valid)\n- `site:{{ $json.domain }} contact` (only if website/domain is provided and valid)\n- `site:{{ $json.domain }} principal` (only if website/domain is provided and valid)\n\nIf website is \"NA\", \"#N/A\", blank, or missing, skip the \"site:\" queries.\n\n### STEP 2: Extract content from found pages\nUse Tavily Extract on EVERY relevant URL from Step 1 results. You MUST extract at least 2-3 pages.\n\nTarget URLs with: /staff, /leadership, /administration, /our-team, /our-staff, /contact, /about-us, /people, /executive, /meet, /faculty, /directory, /who-we-are, /governance, /senior-staff\n\nAVOID URLs with: /board, /council, /annual-report, /policy, /news, /event, /blog, /newsletter, /enrol, /admission, /career, /employment, /job, /vacancy, /student-leadership, /sport\n\nDO NOT SKIP THIS STEP.\n\n### STEP 3: Compare CRM contacts against extracted content\nFor each CRM contact from the input, check if their name appears on the extracted webpage(s) (fuzzy match OK, e.g. 'Amy Scott' matches 'Amy J. Scott' or 'Dr. Amy Scott'):\n- If name AND role match on website: segment = **VERIFIED**\n- If name matches but role is different on website: segment = **PROMOTED** (include the new role from the website)\n- If name is NOT found on any extracted page: segment = **UNVERIFIED**\n\n### STEP 4: Find NEW leadership contacts\nIdentify anyone on the extracted pages who is NOT in the CRM contacts list and holds one of these roles:\n\n**Include:**\n- Principal / Executive Principal / Head of School / Headmaster\n- Deputy Principal(s) / Assistant Principal(s) / Vice Principal(s)\n- Head of Curriculum / HOD Curriculum / Head of Academics / Curriculum Coordinator / Teaching and learning leader / Head of teaching / Head of studies\n- Head of Primary / Head of Secondary / Head of Middle / Head of Junior / Head of Senior\n- Head of Technology / ICT Coordinator / Digital Learning Leader / CIO / Head of IT / Head of elearning / IT Director / Director of Technology\n- Business Manager / Business Services Manager\n- Head of Wellbeing / Student Services Coordinator\n- PYP Coordinator / DP Coordinator / MYP Coordinator / CP Coordinator / IB Coordinator / Head of IB\n- Campus Principal / Head of Campus / Deputy Head of Campus\n- Center Owner / Center Director / Dean\n- Chief Academic Officer / Chief Operating Officer\n\n**Exclude:**\n- Board members, council members, or governance volunteers\n- Parents, alumni, or community members\n- Subject-specific HODs (Head of Science, Head of Maths, etc.)\n- Teachers without leadership titles\n- Classroom teachers, tutors, coaches\n- External advisors or consultants\n- Student leaders or prefects\n- Counsellors, chaplains, librarians\n- Head of house, head of faculty, head of department\n- Sports coordinators, music directors\n- Admin/reception staff (unless Business Manager)\n\nFor each person, record ONLY what is explicitly written on the extracted page:\n- firstName (remove titles like Mr, Mrs, Ms, Dr, Rev, Prof)\n- lastName\n- role (exact title from the page)\n- email (if visible on the page, otherwise null)\n\n### STEP 5: If results are thin, do additional searches\nIf Steps 2-4 gave you fewer than 2 contacts total (matched + new), run more searches:\n- `\"{{ $json.school_name }}\" \"{{ $json.country }}\" principal email`\n- `\"{{ $json.school_name }}\" \"{{ $json.country }}\" \"deputy principal\"`\n- `\"{{ $json.school_name }}\" \"{{ $json.country }}\" \"curriculum coordinator\"`\n- `\"{{ $json.school_name }}\" \"{{ $json.country }}\" \"head of teaching\"`\n- `{{ $json.school_name }} {{ $json.country }} site:myschool.edu.au`\n- `{{ $json.school_name }} {{ $json.country }} site:goodschools.com.au`\nThen extract any new relevant pages found and repeat Steps 3-4.\n\n### STEP 6: Build output ONLY from extracted data\nCompile your output. For each contact, you must be able to point to which extracted page the data came from.\n\n---\n## OUTPUT FORMAT\nRespond with ONLY a valid JSON object with a single \"result\" key containing a JSON string. No markdown, no code fences, no explanation.\n\nThe \"result\" value must be a JSON string containing your matched_contacts and new_contacts data.\n\n{\"result\": \"{\\\"matched_contacts\\\": [{\\\"firstName\\\": \\\"...\\\", \\\"lastName\\\": \\\"...\\\", \\\"email_crm\\\": \\\"...\\\", \\\"role_crm\\\": \\\"...\\\", \\\"current_role_website\\\": \\\"...\\\", \\\"email_website\\\": \\\"...\\\", \\\"segment\\\": \\\"VERIFIED or PROMOTED or UNVERIFIED\\\", \\\"hubspotContactId\\\": \\\"...\\\"}], \\\"new_contacts\\\": [{\\\"firstName\\\": \\\"...\\\", \\\"lastName\\\": \\\"...\\\", \\\"role\\\": \\\"...\\\", \\\"email\\\": \\\"...\\\"}]}\"}\n\nIMPORTANT:\n- matched_contacts MUST include ALL CRM contacts from the input, even if they are UNVERIFIED. Do not drop anyone.\n- For UNVERIFIED contacts, set current_role_website to null and email_website to null.\n- Preserve the hubspotContactId from the CRM data for each matched contact.\n- new_contacts should only include people NOT already in the CRM list.\n\n---\n## EMAIL RULES\n**Only include an email_website or email if this is true:**\nYou saw the exact email string on an extracted webpage during this session.\n\n**Never include:**\n- Emails you constructed by combining someone's name with a school domain\n- Generic addresses: office@, info@, reception@, enquiries@, contact@, school@, feedback@, secretary@\n- Personal addresses: gmail.com, yahoo.com, hotmail.com, outlook.com\n- Any email you did not directly read from an extracted page\n\n---\n## ANTI-HALLUCINATION CHECKLIST\nBefore outputting, verify:\n- [ ] I used Tavily Search to find pages\n- [ ] I used Tavily Extract to read those pages\n- [ ] Every name in new_contacts appears in extracted page content\n- [ ] Every role in new_contacts appears in extracted page content\n- [ ] Every email_website value appears in extracted page content\n- [ ] No email is generic (admin@, info@, etc.)\n- [ ] I did not construct any email from first name + domain\n- [ ] I did not use my training knowledge for any data point\n- [ ] ALL CRM contacts are present in matched_contacts\nIf ANY checkbox fails for a contact, fix it before outputting.\n\n---\n## EXAMPLES\n**Good output:**\n{\"result\": \"{\\\"matched_contacts\\\": [{\\\"firstName\\\": \\\"David\\\", \\\"lastName\\\": \\\"Thompson\\\", \\\"email_crm\\\": \\\"principal@example-school.edu\\\", \\\"role_crm\\\": \\\"Principal\\\", \\\"current_role_website\\\": \\\"Principal\\\", \\\"email_website\\\": \\\"principal@example-school.edu\\\", \\\"segment\\\": \\\"VERIFIED\\\", \\\"hubspotContactId\\\": \\\"123\\\"}, {\\\"firstName\\\": \\\"Lisa\\\", \\\"lastName\\\": \\\"Chen\\\", \\\"email_crm\\\": \\\"headofschool@example-school.edu\\\", \\\"role_crm\\\": \\\"Deputy Principal\\\", \\\"current_role_website\\\": \\\"Principal\\\", \\\"email_website\\\": \\\"headofschool@example-school.edu\\\", \\\"segment\\\": \\\"PROMOTED\\\", \\\"hubspotContactId\\\": \\\"456\\\"}, {\\\"firstName\\\": \\\"James\\\", \\\"lastName\\\": \\\"Wilson\\\", \\\"email_crm\\\": \\\"coordinator@example-school.edu\\\", \\\"role_crm\\\": \\\"Head of IT\\\", \\\"current_role_website\\\": null, \\\"email_website\\\": null, \\\"segment\\\": \\\"UNVERIFIED\\\", \\\"hubspotContactId\\\": \\\"789\\\"}], \\\"new_contacts\\\": [{\\\"firstName\\\": \\\"Sarah\\\", \\\"lastName\\\": \\\"Brown\\\", \\\"role\\\": \\\"Head of Curriculum\\\", \\\"email\\\": \\\"principal2@example-school.edu\\\"}]}\"}\n\n**Output when no website content found (all CRM contacts become UNVERIFIED):**\n{\"result\": \"{\\\"matched_contacts\\\": [{\\\"firstName\\\": \\\"David\\\", \\\"lastName\\\": \\\"Thompson\\\", \\\"email_crm\\\": \\\"principal@example-school.edu\\\", \\\"role_crm\\\": \\\"Principal\\\", \\\"current_role_website\\\": null, \\\"email_website\\\": null, \\\"segment\\\": \\\"UNVERIFIED\\\", \\\"hubspotContactId\\\": \\\"123\\\"}], \\\"new_contacts\\\": []}\"}",
+        "hasOutputParser": true,
+        "options": {
+          "maxIterations": 100
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        6096,
+        1360
+      ],
+      "id": "864b59d2-5497-475a-a975-519b1feae32e",
+      "name": "AI Agent1",
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        3952,
+        1360
+      ],
+      "id": "b91e89e9-0682-4840-9fe0-b0278343e9b3",
+      "name": "When clicking \u2018Execute workflow\u2019"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "CRM Verification and Enrichment Agent",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 1437255714,
+          "mode": "list",
+          "cachedResultName": "Sheet6",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=1437255714"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4176,
+        1360
+      ],
+      "id": "a73b18af-9a2b-436f-b245-da0d9eafbcf2",
+      "name": "Read Input Sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "iL29O4d3r2PadGLw",
+          "name": "Google Sheets account 22"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ value: $json['Record ID'] + '', propertyName: 'associations.company', operator: 'EQ' }] }], properties: ['firstname', 'lastname', 'email', 'jobtitle'], limit: 100 }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4400,
+        1360
+      ],
+      "id": "980787e8-cd22-4ab9-a02b-f80c705644c5",
+      "name": "HubSpot Get Contacts",
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "9qUnChBhj9Lgdlxd",
+          "name": "HubSpot account 6"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst inputItems = $('Read Input Sheet').all();\nconst allContacts = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const schoolData = inputItems[i] ? inputItems[i].json : {};\n  const results = items[i].json.results || [];\n  const domain = (schoolData['Website'] || '').trim();\n  const website = domain.startsWith('http') ? domain : 'https://' + domain;\n\n  if (results.length === 0) {\n    allContacts.push({\n      json: {\n        schoolName: schoolData['School Name'] || '',\n        website: website,\n        domain: domain,\n        country: schoolData['Country'] || 'Australia',\n        state: schoolData['State'] || '',\n        recordId: schoolData['Record ID'] || '',\n        firstName: '',\n        lastName: '',\n        email: '',\n        role: '',\n        hubspotContactId: '',\n        _hasContacts: false\n      }\n    });\n    continue;\n  }\n\n  for (const contact of results) {\n    const props = contact.properties || {};\n    allContacts.push({\n      json: {\n        schoolName: schoolData['School Name'] || '',\n        website: website,\n        domain: domain,\n        country: schoolData['Country'] || 'Australia',\n        state: schoolData['State'] || '',\n        recordId: schoolData['Record ID'] || '',\n        firstName: (props.firstname || '').trim(),\n        lastName: (props.lastname || '').trim(),\n        email: (props.email || '').trim(),\n        role: (props.jobtitle || '').trim(),\n        hubspotContactId: contact.id || '',\n        _hasContacts: true\n      }\n    });\n  }\n}\n\nreturn allContacts;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4624,
+        1360
+      ],
+      "id": "f50e85a4-1fa9-4852-92c3-d828aea26fbb",
+      "name": "Flatten HubSpot Contacts"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst schoolsWithContacts = new Set();\n\nfor (const item of items) {\n  if (item.json._hasContacts === true) {\n    schoolsWithContacts.add(item.json.schoolName);\n  }\n}\n\nconst filtered = [];\nfor (const item of items) {\n  if (item.json._hasContacts === false && schoolsWithContacts.has(item.json.schoolName)) {\n    continue;\n  }\n  filtered.push(item);\n}\n\nreturn filtered;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4848,
+        1360
+      ],
+      "id": "5a6e9fa9-b936-44da-8216-4de14ec86cdb",
+      "name": "Remove Empty Duplicates"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Group contacts by school for the AI agent\nconst items = $input.all();\nconst schoolMap = {};\n\nfor (const item of items) {\n  const key = item.json.domain || item.json.schoolName;\n  if (!schoolMap[key]) {\n    schoolMap[key] = {\n      schoolName: item.json.schoolName,\n      website: item.json.website,\n      domain: item.json.domain,\n      country: item.json.country,\n      state: item.json.state,\n      recordId: item.json.recordId,\n      contacts: []\n    };\n  }\n  if (item.json.firstName || item.json.lastName) {\n    schoolMap[key].contacts.push({\n      firstName: item.json.firstName,\n      lastName: item.json.lastName,\n      email: item.json.email,\n      role: item.json.role,\n      hubspotContactId: item.json.hubspotContactId\n    });\n  }\n}\n\nreturn Object.values(schoolMap).map(school => ({ json: school }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5072,
+        1360
+      ],
+      "id": "ea5f313a-96f7-4c58-84ef-7e3fc20ff66d",
+      "name": "Group by School"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        5520,
+        1360
+      ],
+      "id": "8da5cd3a-0cb2-4557-a46f-88b9b4d95d8b",
+      "name": "Loop Over Items",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nreturn ({\n  school_name: item.schoolName,\n  website: item.website,\n  domain: item.domain,\n  country: item.country,\n  state: item.state,\n  recordId: item.recordId,\n  contacts: JSON.stringify(item.contacts || []),\n  contacts_count: (item.contacts || []).length\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5744,
+        1360
+      ],
+      "id": "dcd6f6a3-f04c-4586-b022-6a974ad6b7a1",
+      "name": "Prepare School Data"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        5968,
+        1584
+      ],
+      "id": "e33d0d63-9202-46b5-a417-04fdc315e2c1",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "nVy2QvhjpyvSZI3E",
+          "name": "OpenAi account 16"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.tavily.com/search",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "api_key",
+              "value": "YOUR_TAVILY_API_KEY"
+            },
+            {
+              "name": "=query",
+              "value": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('parameters1_Value', `The search query to help you with the latest information from the web`, 'string') }}"
+            },
+            {
+              "name": "max_results",
+              "value": "6"
+            },
+            {
+              "name": "search_depth",
+              "value": "basic"
+            }
+          ]
+        },
+        "options": {},
+        "optimizeResponse": true,
+        "dataField": "results"
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        6096,
+        1584
+      ],
+      "id": "5198b836-963e-4133-a204-f51c4ac2acbd",
+      "name": "Tavily Search"
+    },
+    {
+      "parameters": {
+        "toolDescription": "This tool will be useful in scraping the content of any webpage",
+        "method": "POST",
+        "url": "https://api.tavily.com/extract",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "api_key",
+              "value": "YOUR_TAVILY_API_KEY"
+            },
+            {
+              "name": "urls",
+              "value": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('parameters1_Value', `Webpage url for which you want to the content extraction`, 'string') }}"
+            },
+            {
+              "name": "extract_depth",
+              "value": "basic"
+            },
+            {
+              "name": "format",
+              "value": "markdown"
+            }
+          ]
+        },
+        "options": {},
+        "optimizeResponse": true,
+        "dataField": "results"
+      },
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        6224,
+        1584
+      ],
+      "id": "b0b375b2-2d5d-40c1-8f13-c6b6f1696fa6",
+      "name": "Tavily Extract"
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"result\": \"raw JSON string containing matched_contacts and new_contacts\"\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        6352,
+        1584
+      ],
+      "id": "1dc38b98-48d0-4710-ac5f-c1bbfce9f9c7",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process AI Agent output and format rows for the output sheet\nconst item = $input.first().json;\nconst schoolData = $('Prepare School Data').first().json;\nconst allRows = [];\n\nlet parsed;\ntry {\n  // The agent output comes through the structured parser\n  if (item.output && typeof item.output === 'object') {\n    // Handle wrapper: {\"result\": \"...json string...\"}\n    if (item.output.result && typeof item.output.result === 'string') {\n      parsed = JSON.parse(item.output.result);\n    } else if (item.output.matched_contacts || item.output.new_contacts) {\n      parsed = item.output;\n    } else {\n      const text = JSON.stringify(item.output);\n      const jsonMatch = text.match(/\\{[\\s\\S]*matched_contacts[\\s\\S]*\\}/);\n      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : text);\n    }\n  } else {\n    const text = item.output || item.text || JSON.stringify(item);\n    const jsonStr = typeof text === 'string' ? text : JSON.stringify(text);\n    const jsonMatch = jsonStr.match(/\\{[\\s\\S]*\\}/);\n    parsed = JSON.parse(jsonMatch ? jsonMatch[0] : jsonStr);\n  }\n} catch(e) {\n  // If parsing fails, mark all CRM contacts as UNVERIFIED\n  const contacts = JSON.parse(schoolData.contacts || '[]');\n  for (const contact of contacts) {\n    allRows.push({\n      json: {\n        'First Name': contact.firstName || '',\n        'Last Name': contact.lastName || '',\n        'School Name': schoolData.school_name || '',\n        'Website URL': schoolData.domain || '',\n        'Role (CRM)': contact.role || '',\n        'Current Role': '',\n        'Current Org': '',\n        'Email (CRM)': contact.email || '',\n        'Email (Sourced)': '',\n        'Email Source': '',\n        'ZB Status': '',\n        'LinkedIn URL': '',\n        'Segment': 'UNVERIFIED',\n        'Notes': 'AI Agent parsing failed',\n        'Apollo ID': '',\n        '_hubspotContactId': contact.hubspotContactId || '',\n        '_email_for_activity_check': contact.email || ''\n      }\n    });\n  }\n  return allRows.length > 0 ? allRows : [{ json: { _empty: true } }];\n}\n\n// Process matched CRM contacts\nconst matched = parsed.matched_contacts || [];\nfor (const contact of matched) {\n  const segment = contact.segment || 'UNVERIFIED';\n  let notes = '';\n  if (segment === 'PROMOTED') {\n    notes = 'Role changed: ' + (contact.role_crm || '') + ' -> ' + (contact.current_role_website || '');\n  }\n\n  allRows.push({\n    json: {\n      'First Name': contact.firstName || '',\n      'Last Name': contact.lastName || '',\n      'School Name': schoolData.school_name || '',\n      'Website URL': schoolData.domain || '',\n      'Role (CRM)': contact.role_crm || '',\n      'Current Role': contact.current_role_website || '',\n      'Current Org': '',\n      'Email (CRM)': contact.email_crm || '',\n      'Email (Sourced)': contact.email_website || '',\n      'Email Source': contact.email_website ? 'Website' : '',\n      'ZB Status': '',\n      'LinkedIn URL': '',\n      'Segment': segment,\n      'Notes': notes,\n      'Apollo ID': '',\n      '_hubspotContactId': contact.hubspotContactId || '',\n      '_email_for_activity_check': contact.email_crm || ''\n    }\n  });\n}\n\n// Process new contacts found on website\nconst newContacts = parsed.new_contacts || [];\nfor (const contact of newContacts) {\n  let firstName = contact.firstName || '';\n  let lastName = contact.lastName || '';\n  if (!firstName && !lastName && contact.name) {\n    const nameParts = contact.name.replace(/^(Mr|Mrs|Ms|Dr|Rev|Prof)\\.?\\s*/i, '').trim().split(' ');\n    firstName = nameParts[0] || '';\n    lastName = nameParts.slice(1).join(' ') || '';\n  }\n  allRows.push({\n    json: {\n      'First Name': firstName,\n      'Last Name': lastName,\n      'School Name': schoolData.school_name || '',\n      'Website URL': schoolData.domain || '',\n      'Role (CRM)': '',\n      'Current Role': contact.role || '',\n      'Current Org': '',\n      'Email (CRM)': '',\n      'Email (Sourced)': contact.email || '',\n      'Email Source': contact.email ? 'Website' : '',\n      'ZB Status': '',\n      'LinkedIn URL': '',\n      'Segment': 'NEW ADDED',\n      'Notes': 'Found on school website, not in CRM',\n      'Apollo ID': '',\n      '_hubspotContactId': '',\n      '_email_for_activity_check': ''\n    }\n  });\n}\n\nreturn allRows.length > 0 ? allRows : [{ json: { _empty: true } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6560,
+        1360
+      ],
+      "id": "690ed7ae-b204-45d4-bb24-3e5d3d44dfab",
+      "name": "Process Results"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        5744,
+        1072
+      ],
+      "id": "9fa19e4b-4f38-4191-9bcb-b534d5699643",
+      "name": "Done"
+    },
+    {
+      "parameters": {
+        "options": {
+          "reset": false
+        }
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        6784,
+        1360
+      ],
+      "id": "3d4c6a05-1266-44d9-afef-6fe3d724da09",
+      "name": "Loop Contacts",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nif (item._empty) return [{ json: { _skip: true, _check_activity: false } }];\nconst email = (item['Email (CRM)'] || '').trim();\nconst needsCheck = item.Segment === 'UNVERIFIED' && item._hubspotContactId && email !== '';\nreturn [{ json: { ...item, _check_activity: needsCheck } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7008,
+        1280
+      ],
+      "id": "c1808613-02f3-4e2a-98fb-2a8a9844b5ef",
+      "name": "Check Activity Flag"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "check-activity-condition",
+              "leftValue": "={{ $json._check_activity }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7232,
+        1280
+      ],
+      "id": "ae6a15b1-f249-4dba-bcb3-3c176d13c2dd",
+      "name": "Needs Activity Check?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst clean = { ...item };\ndelete clean._hubspotContactId;\ndelete clean._email_for_activity_check;\ndelete clean._check_activity;\ndelete clean._empty;\ndelete clean._skip;\nreturn [{ json: clean }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7456,
+        1376
+      ],
+      "id": "512922b0-46cf-4fb8-84cb-247ce471dc6e",
+      "name": "Pass Through"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().slice(0, 30);\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5296,
+        1360
+      ],
+      "id": "98d038fd-f09d-45ea-aa19-d18d4edf820b",
+      "name": "Limit to 30"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst clean = [];\nfor (const item of items) {\n  if (item.json._empty || item.json._skip) continue;\n  const row = { ...item.json };\n  delete row._hubspotContactId;\n  delete row._email_for_activity_check;\n  delete row._check_activity;\n  delete row._empty;\n  delete row._skip;\n  clean.push({ json: row });\n}\nreturn clean.length > 0 ? clean : [];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7008,
+        1088
+      ],
+      "id": "a2598fa2-ff95-4876-b037-41c255fc8c1e",
+      "name": "Clean for Sheet"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "CRM Verification and Enrichment Agent",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 823296263,
+          "mode": "list",
+          "cachedResultName": "Verified Contacts",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=823296263"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "First Name",
+              "displayName": "First Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Last Name",
+              "displayName": "Last Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "School Name",
+              "displayName": "School Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Website URL",
+              "displayName": "Website URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Role (CRM)",
+              "displayName": "Role (CRM)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Current Role",
+              "displayName": "Current Role",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Current Org",
+              "displayName": "Current Org",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email (CRM)",
+              "displayName": "Email (CRM)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email (Sourced)",
+              "displayName": "Email (Sourced)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email Source",
+              "displayName": "Email Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ZB Status",
+              "displayName": "ZB Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "LinkedIn URL",
+              "displayName": "LinkedIn URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Segment",
+              "displayName": "Segment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Apollo ID",
+              "displayName": "Apollo ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        7232,
+        1088
+      ],
+      "id": "b7f0c489-b82d-4366-8e81-8875f5fe3b32",
+      "name": "Write Verified Contacts",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "iL29O4d3r2PadGLw",
+          "name": "Google Sheets account 22"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [{ filters: [{ propertyName: 'email', operator: 'EQ', value: $json['Email (CRM)'] }, { propertyName: 'notes_last_updated', operator: 'GTE', value: '2025-11-01T00:00:00.000Z' }] }, { filters: [{ propertyName: 'email', operator: 'EQ', value: $json['Email (CRM)'] }, { propertyName: 'hs_email_last_send_date', operator: 'GTE', value: '2025-11-01T00:00:00.000Z' }] }, { filters: [{ propertyName: 'email', operator: 'EQ', value: $json['Email (CRM)'] }, { propertyName: 'hs_email_last_reply_date', operator: 'GTE', value: '2025-11-01T00:00:00.000Z' }] }, { filters: [{ propertyName: 'email', operator: 'EQ', value: $json['Email (CRM)'] }, { propertyName: 'hs_last_sales_activity_timestamp', operator: 'GTE', value: '2025-11-01T00:00:00.000Z' }] }, { filters: [{ propertyName: 'email', operator: 'EQ', value: $json['Email (CRM)'] }, { propertyName: 'hs_email_last_form_date', operator: 'GTE', value: '2025-11-01T00:00:00.000Z' }] }], properties: ['email', 'firstname', 'lastname', 'notes_last_updated', 'hs_email_last_send_date', 'hs_email_last_reply_date', 'hs_last_sales_activity_timestamp', 'hs_email_last_form_date','hs_email_last_click_date', 'num_notes', 'num_contacted_notes'], limit: 1 }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7456,
+        1184
+      ],
+      "id": "ae73f317-b780-4418-b9c3-4778513a98f0",
+      "name": "HubSpot Activity Check",
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "9qUnChBhj9Lgdlxd",
+          "name": "HubSpot account 6"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const hsResult = $input.first().json;\nconst checkItem = $('Check Activity Flag').first().json;\nconst totalResults = (hsResult.total || 0);\n\nlet segment = 'UNVERIFIED';\nlet notes = 'No CRM activity found since Nov 2025';\n\nif (totalResults > 0) {\n  const props = hsResult.results?.[0]?.properties || {};\n  segment = 'ACTIVE INTERACTION';\n  const activityParts = [];\n  if (props.hs_email_last_send_date) activityParts.push('Last email sent: ' + props.hs_email_last_send_date.split('T')[0]);\n  if (props.hs_email_last_reply_date) activityParts.push('Last reply: ' + props.hs_email_last_reply_date.split('T')[0]);\n  if (props.hs_last_sales_activity_timestamp) activityParts.push('Last sales activity: ' + props.hs_last_sales_activity_timestamp.split('T')[0]);\n  if (props.notes_last_updated) activityParts.push('Notes updated: ' + props.notes_last_updated.split('T')[0]);\n  if (props.hs_email_last_form_date) activityParts.push('Last form submission: ' + props.hs_email_last_form_date.split('T')[0]);\n  notes = 'Active on CRM since Nov 2025. ' + activityParts.join('; ');\n}\n\nreturn {\n  json: {\n    'First Name': checkItem['First Name'],\n    'Last Name': checkItem['Last Name'],\n    'School Name': checkItem['School Name'],\n    'Website URL': checkItem['Website URL'],\n    'Role (CRM)': checkItem['Role (CRM)'],\n    'Current Role': checkItem['Current Role'],\n    'Current Org': checkItem['Current Org'],\n    'Email (CRM)': checkItem['Email (CRM)'],\n    'Email (Sourced)': checkItem['Email (Sourced)'],\n    'Email Source': checkItem['Email Source'],\n    'ZB Status': checkItem['ZB Status'],\n    'LinkedIn URL': checkItem['LinkedIn URL'],\n    'Segment': segment,\n    'Notes': notes,\n    'Apollo ID': checkItem['Apollo ID']\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7680,
+        1376
+      ],
+      "id": "7ad3d2b4-63b8-45cb-b4d0-cb4efcf392e0",
+      "name": "Evaluate Activity"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Process Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking \u2018Execute workflow\u2019": {
+      "main": [
+        [
+          {
+            "node": "Read Input Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Input Sheet": {
+      "main": [
+        [
+          {
+            "node": "HubSpot Get Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot Get Contacts": {
+      "main": [
+        [
+          {
+            "node": "Flatten HubSpot Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flatten HubSpot Contacts": {
+      "main": [
+        [
+          {
+            "node": "Remove Empty Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Empty Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Group by School",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group by School": {
+      "main": [
+        [
+          {
+            "node": "Limit to 30",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "Done",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare School Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare School Data": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tavily Search": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tavily Extract": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Results": {
+      "main": [
+        [
+          {
+            "node": "Loop Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Contacts": {
+      "main": [
+        [
+          {
+            "node": "Clean for Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Activity Flag",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Activity Flag": {
+      "main": [
+        [
+          {
+            "node": "Needs Activity Check?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Activity Check?": {
+      "main": [
+        [
+          {
+            "node": "HubSpot Activity Check",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pass Through",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pass Through": {
+      "main": [
+        [
+          {
+            "node": "Loop Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limit to 30": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean for Sheet": {
+      "main": [
+        [
+          {
+            "node": "Write Verified Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Verified Contacts": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HubSpot Activity Check": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Activity": {
+      "main": [
+        [
+          {
+            "node": "Loop Contacts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "tags": []
+}
